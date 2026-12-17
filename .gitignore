@@ -1,0 +1,15 @@
+target/
+node_modules/
+src/main/frontend/generated/
+src/main/frontend/index.html
+src/main/bundles/
+vite.generated.ts
+tsconfig.json
+types.d.ts
+.idea/
+*.iml
+.vscode/
+.env
+*.log
+.DS_Store
+Thumbs.db
