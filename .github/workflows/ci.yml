@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: course
+          POSTGRES_USER: course
+          POSTGRES_PASSWORD: course
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U course -d course"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - run: mvn -B clean verify
+
+  docker-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack
+        run: docker compose up -d --build
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            status=$(curl -s -o /tmp/health.json -w "%{http_code}" http://localhost:8080/actuator/health || true)
+            if [ "$status" = "200" ] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"' /tmp/health.json; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs
+          exit 1
+      - name: Smoke test API, UI and container user
+        run: |
+          set -e
+          uid=$(docker compose exec -T app id -u)
+          echo "app uid=$uid"
+          test "$uid" != "0"
+
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/products)
+          test "$code" = "401"
+
+          code=$(curl -s -o /dev/null -w "%{http_code}" -u user:user123 -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"sku":"CI-1","name":"Java","price":99.95}' \
+            http://localhost:8080/api/v1/products)
+          test "$code" = "403"
+
+          code=$(curl -s -o /tmp/created.json -w "%{http_code}" -u admin:admin123 -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"sku":"CI-1","name":"Java","price":99.95}' \
+            http://localhost:8080/api/v1/products)
+          test "$code" = "201"
+          grep -q '"sku":"CI-1"' /tmp/created.json
+
+          code=$(curl -s -o /tmp/list.json -w "%{http_code}" -u user:user123 http://localhost:8080/api/v1/products)
+          test "$code" = "200"
+          grep -q '"sku":"CI-1"' /tmp/list.json
+
+          code=$(curl -s -o /dev/null -w "%{http_code}" -u admin:admin123 -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"sku":"ci-1","name":"Java","price":99.95}' \
+            http://localhost:8080/api/v1/products)
+          test "$code" = "409"
+
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/)
+          test "$code" = "302"
+
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/login)
+          test "$code" = "200"
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v

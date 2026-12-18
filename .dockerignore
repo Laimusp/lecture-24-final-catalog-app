@@ -1,0 +1,10 @@
+.git
+.github
+.env
+.idea
+.vscode
+target
+node_modules
+src/main/frontend/generated
+src/main/frontend/index.html
+src/main/bundles
